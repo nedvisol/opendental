@@ -430,3 +430,332 @@ All `DefCat` values (0-55): 0 AccountColors; 1 AdjTypes (value +/-); 2 ApptConfi
 MVP: preference store (typed key/value + per-clinic overrides + per-user), definitions with categories, display field customization, printers/computers (adapt), localization. Phase 2: Setup Wizard, Show Features gating. Later: language translation tool, spell-check dictionaries.
 
 ---
+
+## 12. Program Links & Bridges (third-party integrations)
+
+### 12.1 Purpose
+Let each office enable and configure integrations with outside software/services from one screen (Setup > Program Links), and surface launch buttons in module toolbars, patient menus and the main toolbar.
+
+### 12.2 Mechanism
+- `program` table (`ProgramNum`, `ProgName` = `ProgramName` enum stored as STRING so lists sort alphabetically, `ProgDesc`, `Enabled`, `Path` (exe or file), `CommandLine`, `Note`, `PluginDllName` (for plugins), `ButtonImage` 22x22 bitmap base64, `FileTemplate`/`FilePath` for custom "output file" links, `IsDisabledByHq` + `CustErr` = HQ remote kill-switch via `Programs.IsEnabledByHq`).
+- `programproperty` (`ProgramNum`, `PropertyDesc` key, `PropertyValue`, `ComputerName` for per-workstation paths, `ClinicNum` for per-clinic credentials, `IsMasked` (show as ****), `IsHighSecurity` (needs `ManageHighSecurityProgProperties`)). Typical keys: "InfoFile path", "Enter 0 to use PatientNum, or 1 to use ChartNum", "Username", "Password", "Import Folder", "Disable Advanced Setup".
+- `toolbutitem` (`ProgramNum`, `ToolBar` = `EnumToolBar`: AccountModule, ApptModule, ChartModule, ImagingModule, FamilyModule, TreatmentPlanModule, ClaimsSend, MainToolbar, ReportsMenu; `ButtonText`) places launch buttons. `Programs.NameIsEnabled`, `ProgramProperties.GetCur(list,desc)`.
+- Launch pattern for most bridges (`WpfControlsOD/Bridges/<Name>.cs`, `static SendData(Program, Patient)`): resolve exe path (`Programs.GetProgramPath`, per-computer override), build a bridge-specific "info file"/command-line/registry/COM/DDE/named-pipe/URL payload from the current patient (PatNum or ChartNumber as ID, name, DOB, gender), write it (often code page 1252), `Process.Start` the vendor app. Patient-to-vendor is one-way; imaging bridges optionally watch an `Import Folder` (`AutoImportFolder`) to pull images back (Images module). Cloud: `ODCloudClient.LaunchFileWithODCloudClient`.
+- `Programs.UsingEcwTightOrFullMode()`/`UsingOrion` flip global behavior (eCW mode changes login and appointment ownership - see HL7).
+- Plugins: `PluginLoader` + `PluginBase`/`Plugins.HookMethod(sender,"Class.Method",args)`: third-party DLLs can intercept named hook points (e.g. `ContrStaff.butClockIn_Click_ClockIn`). Plugin registered as a Program row with `PluginDllName`.
+- HQ web bridges (`OpenDentBusiness/WebBridges`): `APIRequest/IApiRequest/RESTfulTemplate` HTTP helpers, `HqProgram`, `CloudStorage`, `Sftp`, `Dropbox`, `Google` (OAuth + token refresh), `AvaTax`, `PayConnect/PayConnect2`, `PaySimple`, `EdgeExpress`, `Podium`, `Erx/*`, `PDMP/*`, `OcrInsScan`, `Pearl`.
+
+### 12.3 Bridges by category (all `ProgramName` values in 24.3; category assigned from the vendor/product identity, **inferred** where the code is only a launcher)
+**Digital X-ray / intraoral sensors & imaging suites (launch + image import)**: ActeonImagingSuite, Apixia, Apteryx (XrayVision/ImageFX family: ApteryxImage, XVWeb), Camsight, CaptureLink, Carestream, CleaRay, CliniView, DBSWin, DentalEye, DentalStudio, Dexis, DexisIntegrator, Digora, Dimaxis, Dxis, EvaSoft, EzDenti, Ez3Di, iCat (CBCT), iDixel, ImageFX, JazzClassicCapture/ExamView/PatientUpdate, Lightyear, MediaDent, CADI (MediaDent COM), MiPACS, NewTomNNT (CBCT), Owandy, PatientGallery (formerly FxImage), PORTRAY, PreXionAcquire/PreXionViewer (CBCT), Progeny, RayBridge/RayMage (Ray/SMARTDent), Romexis (Planmeca), Scanora, Schick, Shining3D, Sirona (Sidexis), SMARTDent, Sopro, ThreeShape (scanners/3Shape), TigerView, Triana, Trophy/TrophyEnhanced, Tscan, VisionX, visOra, VistaDent, VixWin/VixWinBase36/VixWinBase41/VixWinNumbered/VixWinOld (Gendex/Dentsply VixWin variants by ID scheme), XDR, ZImage, Cerec (CAD/CAM; file-based), Planmeca. Imaging devices also via `ImagingDevice` (TWAIN/webcam/XDR) and `ImagingDeviceManager` (external repo).
+**Ceph/ortho analysis & planning**: AudaxCeph, Dolphin, DrCeph, OrthoCAD, OrthoInsight3d, OrthoPlex ; Oryx (has a user-settings form `FormOryxUserSettings`; imaging/ortho, exact function not verified).
+**Perio charting/probes**: FloridaProbe, PerioPal, PandaPerio, PandaPerioAdvanced.
+**Practice analytics / marketing / patient engagement**: Adstra, BencoPracticeManagement, DemandForce, DentalIntel, Divvy (postcards), PracticeBooster, PracticeByNumbers, PracticeWebReports, Podium (reviews/text), UAppoint, Guru, Vipersoft, Mountainside, HandyDentist, Patterson, Office (Microsoft Office/Word), HdxWill, DentForms, DentX, EasyNotesPro, ClioSoft, One2, IAP (launcher with its own form `FormIap`), HouseCalls (launcher with form `FormHouseCalls`), PatienteBill (`FormPatienteBill`). Exact vendor function not verified for the less-known names; all are launch/export bridges with property sets.
+**Patient communication / phone / call**: CallFire, RapidCall, DentalTekSmartOfficePhone, plus HQ-internal Asterisk phone integration (`AsteriskServerIp`, `PhoneAsterisk*`; skip).
+**Payments / financing / credit-card processing**: PayConnect (+PayConnect2 iFrame), PaySimple, EdgeExpress, Xcharge (X-Charge terminal, reconcile and token tools), CareCredit (financing, `CareCreditWebResponse`), DXCPatientCreditScore, `PayTerminal` hardware, `XWebResponse` (Open Dental payment portal), `TerminalActive` (patient kiosk).
+**Collections / billing services**: Transworld (TSI; SFTP file export/import, AR Manager), Trojan (insurance plan database; `FormPrintTrojan`), TrojanExpressCollect, Midway (obsolete), ClaimX/EDS/POS statements (electronic statement vendors).
+**e-Prescribing & drug monitoring**: eRx (NewCrop legacy, DoseSpot v1/v2; `clinicerx`, `providererx`, `ErxLog`), PDMP (Bamboo (ex-Appriss), Logicoy; `PDMPScript`), AiDental and BolaAI (AI-assist integrations, details not read), Pearl (AI radiograph analysis; `PearlRequest`, `Bridges/Pearl` client with mock).
+**Lab / sterilization / misc clinical tools**: BioPAK, SteriSimple (sterilization tracking); lab cases (`LabCase`/`Laboratory`) are internal, reference-lab results arrive via MedLab HL7.
+**Accounting / ERP**: QuickBooksOnline (`QuickBooks*` prefs), AvaTax (sales tax), CentralDataStorage, SOTACloud.
+**EHR/PM interop**: eClinicalWorks (eCW HL7 full/tight/standalone modes), FHIR (API program entry), Orion (obsolete; `UsingOrion`), Cerner/Centricity HL7 (`InternalCentricity`).
+**File/cloud storage**: Dropbox, SFTP (A-to-Z storage back ends via `DataStorageType`), Google (OAuth, Gmail email, Calendar).
+**Other**: Office, PT/PTupdate (Paperless Technology), Pixel, Sopro, Scanora, Camsight.
+Dental-claims related "bridges" (clearinghouses, `Eclaims/*.cs`: AOS, BCBSGA, Canadian (CDAnet), ClaimConnect, ClaimX, DentiCal, Dutch, EDS, EdsMedical, EmdeonMedical, Inmediata, Lantek, MercuryDE, NHS, RECS, Ramq, Renaissance, Tesia, VyneDental, WebMD, X12 270/837 controllers) are documented in the claims spec; they are configured via `Clearinghouse`, not `Program`.
+
+### 12.4 Actors / flows
+Admin/IT: Setup > Program Links -> select vendor -> Enable, set exe path (per workstation), set properties (credentials per clinic via `FormProgramLinkHideClinics`/property per clinic), choose toolbar placement -> button appears. User: open patient -> click bridge button -> vendor app opens on that patient; images saved in vendor DB or import folder -> Imaging module picks up. HQ can disable a program remotely (`IsDisabledByHq`).
+
+### 12.5 Priority
+MVP: none mandatory except those the market needs first - recommend a generic "launch external program with patient context (URL/file/command-line)" framework + payment processor + eRx + clearinghouse. Phase 2: top imaging bridges (Dexis, Sirona/Sidexis, Carestream/Schick, Planmeca/Romexis, VixWin), PayConnect/Xcharge/EdgeExpress, DoseSpot, PDMP, CareCredit, Transworld, QuickBooks. Later: long tail (~100 legacy imaging/ceph/perio vendors), obsolete ones (Midway, Orion).
+
+---
+
+## 13. HL7
+
+### 13.1 Purpose
+Exchange patient/appointment/procedure/financial/lab messages with other systems (notably eClinicalWorks and hospital EHRs).
+
+### 13.2 Features
+- `HL7Def` (a configurable interface definition): description, incoming/outgoing folders or ports/IPs (`IncomingFolder/OutgoingFolder`, `IncomingPort`, `OutgoingIpPort`, SFTP in/out credentials), separators (field `|`, component `^`, subcomponent, repetition, escape), `IsInternal` + `InternalTypeVersion` (built-in profiles), `IsEnabled`, `ShowAppts/ShowAccount` (UI changes), `IsQuadAsToothNum`, `LabResultImageCat`, `HasLongDCodes`, `IsProcApptEnforced`, `HL7Server/HL7ServiceName` (which machine/service runs it), `Note`. Children: `HL7DefMessage` (message type + event, direction, item order), `HL7DefSegment` (MSH/PID/PV1/PV2/AL1/ORC/OBR/OBX/...: item order, repeat/optional), `HL7DefField` (ordinal position, `FieldName` mapped to a OD field (e.g. patient.lname, `apt.AptDateTime`), `FixedText`, table id).
+- Built-in profiles (`OpenDentBusiness/HL7`): `InternalEcwFull`, `InternalEcwTight`, `InternalEcwStandalone` (eCW modes), `InternalCentricity` (GE Centricity), `InternalHL7v2_6` (generic), `MedLabv2_3` (reference-lab results: Quest/LabCorp ORU -> `MedLab`, `MedLabResult`, `MedLabSpecimen`, `MedLabFacility`).
+- Engine: `MessageParser`, `MessageConstructor`, `FieldParser/FieldConstructor`, `SegmentHL7/ComponentHL7/FieldHL7`; `HL7Msg` stores raw messages (`MsgText`, AptNum, PatNum, status/Note) for audit/retry; `HL7ProcAttach` links procedures to messages (DFT charges). Outbound: ADT (A04/A08/A28/A31), SIU (appointments), DFT (completed procedures), plus eCW "ProcedureComplete" triggers; inbound: ADT patient create/update, SIU schedule, ORU lab results, MDM docs. Log source `HL7` in security logs; `HL7FolderIn/Out` prefs.
+- Runtime: `OpenDentHL7` Windows service (poll folder or listen on port; also SFTP) or run inside the client when `HL7ServiceName` empty. eCW tight/full modes also change authentication (`MD5_ECW` hash; eCW launches OD via command-line patient/user pass-off - `FormCommandLinePassOff`) and appointment/chart ownership (eCW is the scheduler).
+- Debug: `FormHL7Msgs`, `FormDebug`.
+
+### 13.3 Actors/flows
+Integrator/admin sets up def (copy built-in, customize fields). Flow (eCW): eCW sends ADT -> file in IncomingFolder -> service parses -> creates/updates patient -> eCW SIU creates appointment; clinician completes procedure in OD -> DFT message out. Failures retained in `hl7msg`.
+
+### 13.4 Priority
+Phase 2 for a generic HL7 v2 engine (configurable defs); eCW-specific modes = Later (market specific). MedLab (lab results) Phase 2/Later.
+
+---
+
+## 14. REST API / FHIR / Subscriptions
+
+### 14.1 Purpose
+Let third-party developers read/write practice data over HTTPS using customer + developer keys.
+
+### 14.2 Features
+- **Open Dental API** (`xODApi` closed project; documented behavior): REST endpoints per entity (patients, appointments, procedures, tasks, clock events, security logs, signals via `Signalods.GetSignalOdsForApi`, etc.; `*ForApi(limit,offset,...)` pagination helpers exist in S-classes: `Tasks.GetTasksForApi`, `ClockEvents.GetClockEventsForApi`, `SecurityLogs.GetManyForApi`). Auth header = developer key + customer key (`apikey` table: `CustApiKey`, `DevName`, `CustomerKey`, status `FHIRKeyStatus` (Unknown, Enabled, DisabledByCustomer, DisabledByDeveloper), developer name/email/phone, `DateDisabled`, `FHIRDeveloperNum`, `FHIRAPIKeyNum`); keys issued by HQ developer portal and copied locally. API strong-password requirement; all writes logged with `LogSources.API` and developer name in security log. `OpenDentalAPIService` phantom user (`EServiceTypes`); `ApiPaymentType` pref; `ApiSubscription` perm audit; setup UI `FormFHIRSetup/FormFHIRAPIKeyEdit/FormFHIRAssignKey` ("Setup > Advanced Setup > API").
+- **API Subscriptions (`apisubscription`)**: developers register an `EndPointUrl` to receive pushed events: `WatchTable` (enum-as-string of tables to poll), `PollingSeconds`, optional `Workstation`, `UiEventType` (UI-originated events like patient selected), `CustomerKey`, `DateTimeStart` (advanced on each poll), `DateTimeStop` (expiry), `Note`. Events sent blindly (no ack).
+- **FHIR** (legacy FHIR STU3 server): `FHIRSubscription` (Criteria, Reason, `SubStatus`, ErrorNote, `ChannelType` rest-hook, endpoint/payload/header, DateEnd, `APIKeyHash`), `FHIRContactPoint`, helper `Misc/FHIRUtils.cs`; log source `FHIR`; Program `FHIR`.
+- CCD/CDA export (`EhrCCD.cs`, summary of care), Direct messaging - EHR.
+### 14.3 Flows
+Developer gets key -> customer enters key in Setup (API) -> enable -> developer calls endpoints -> OD service (OpenDentalService/API service) executes via S-classes with phantom user permissions and audit entries.
+### 14.4 Priority
+MVP-adjacent: a documented public REST API is a key product feature (Phase 2; design natively). Subscriptions/webhooks Phase 2. FHIR Later (only if certification needed).
+
+---
+
+## 15. eServices & Mobile
+
+### 15.1 Purpose
+Cloud-hosted patient-facing and automation services connected to each office DB through the eConnector. Configured in `FormEServicesSetup` (tabs: Signup, Patient Portal, Mobile Web, Mobile Settings, eClipboard, Web Sched Recall/New Pat/Existing Pat/ASAP/Advanced/Notify, Auto Messaging, Texting, Payment Portal, eConnector, Misc, 2FA, Mobile App Device Manage), gated by `EServicesSetup` perm and clinic sign-up lists (`PatientPortalSignedUp`, `MobileWebClinicsSignedUp`, `EClipboardClinicsSignedUp`, `OCRClinicsSignedUp`).
+
+### 15.2 Components
+- **Patient Portal** (`PatientPortalURL`, `userweb` logins, `SessionToken`, `PatientPortalInvite` auto-comm, `PatientPortalNotify*`): patients view statements/balances, appointments, forms, make payments, message (webmail), view image categories flagged `L`; audit `PatientPortal`/`PatientPortalLogin` tags; `LoginAttempt` throttling; `FamPhiAccess`.
+- **Web Sched**: recall appointment booking (`WebSchedRecall` emails/texts with short-GUID links `EServiceShortGuid`), **New Patient Appointment** (defs `WebSchedNewPatApptTypes`, time patterns, insurance/verify info, double-booking and blockout rules, `WebSchedCarrierRule`), **Existing Patient** (`WebSchedExistingApptTypes`), **ASAP** list notifications (`AsapComm`, `WebSchedASAP*`), authentication via email/text codes, provider selection rules (`WebSchedProviderRule`), confirm statuses, aggregated messages; alerts `WebSchedNewPat`, `WebSchedNewPatApptCreated`, `WebSchedASAPApptCreated`, `WebSchedRecallApptCreated`.
+- **eClipboard** (tablet/phone check-in, `MobileAppDevice` rows: device name, unique id, `IsEclipboardEnabled`, `IsBYODDevice`, last activity/login, page `MADPage`): self check-in (`EClipboardAllowSelfCheckIn`), forms/eForms list per clinic (`EClipboardSheetDef` with prefill status, age range, resubmit interval, frequency), image capture (`EClipboardImageCaptureDef`, OCR types, self-portrait), payment on check-in, BYOD SMS, 2FA, kiosk mode, clinical PIN (`EClipboardClinicalPin`) for exam sheets on ODTouch; web-form ingestion into `Sheet`/`EForm` (`FormAdded` perm).
+- **eForms** (`EFormDef/EFormFieldDef/EForm/EFormField/EFormImportRule/EFormInternal/EFormFiller/EFormImport`): configurable digital forms replacing Sheets for web/mobile with import rules mapping answers to patient/insurance fields; `EFormEdit/EFormDelete` perms.
+- **Web Forms** (legacy): HQ-hosted forms (`WebForms_Sheet/WebForms_SheetDef/WebForms_SheetField/WebForms_Log/WebForms_Preference` in `WebTypes/WebForms`), office downloads submissions (`WebFormsDownloadAutomcatically`, `WebFormsDownloadAlertFrequency`, `WebFormsAutoFillNameAndBirthdate`), matches/creates patients; `WebFormAccess` perm; keyed by `RegistrationKeyNum`/`DentalOfficeID`.
+- **Mobile**: `MobileWeb` (ODTouch-era web UI: login via `MobileWebPin`, `SessionToken` type MobileWeb, `MobileDataByte` payload exchange: base64 data+code+tag by `ActionType`, expiry), **ODMobile** app (`EnumAppTarget.ODMobile`; text messages, appointments, patients), **ODTouch** (clinical exam sheets/perio; `IsODTouchEnabled`, `ODTouchDeviceLimit`), `MobileBrandingProfile` (office description/logo per clinic), **push notifications** (`MobileNotification`: `MobileNotificationType` CI_CheckinPatient, CI_AddSheet, CI_RemoveSheet, CI_GoToCheckin, CI_NewEClipboardPrefs, IsAllowedChanged, ODM_LogoutODUser, CI_TreatmentPlan, CI_RemoveTreatmentPlan, CI_SendPayment, CI_RefreshPayment, CI_PaymentPlan, CI_RemovePaymentPlan, ODT_ExamSheetsAll, ODT_ExamSheet, ODT_PrintError, ODM_NewTextMessage, CI_AddEForm; per-device or by tags, with expiry; `MobileNotification` audit perm; `PushNotification*` helpers).
+- **Auto-communications** (see 6): eConfirmations/eReminders/thank-yous/arrivals/birthdays/reactivation/MsgToPay with per-clinic `ApptReminderRule`; quiet hours (`AutomaticCommunicationTimeStart/End`), `AutoCommExcludeDate`, `EConfirmExcludeDays`, `CommOptOut`, `ApptConfirmExclude*`.
+- **Payments online**: Payment Portal (`PaymentPortalSubDomain`, `XWebResponse`, `OnlinePaymentsMarkAsProcessed`, alert `OnlinePaymentsPending`), text-to-pay links (`TextPaymentLink*`), `MsgToPay`.
+- **eConnector service** statistics/monitoring (`EConnectorStatistics`, `EServiceSignal` with severity, `InvalidTypeHistory`, `ShutDownAlert`), `EServiceLog` activity log, `EServiceShortGuid` short URLs (`RedirectShortURLsFromHQ`), UTM tracking (`Utm`).
+- **Email hosting / Mass email / Postcards**; **Signup portal/Resellers** (`Reseller`, `ResellerService` for hosted URLs; HQ-only).
+
+### 15.3 Actors/flows
+Patient (portal/web sched/forms/check-in), front desk (accept forms, review web-sched appts), admin (signup/config). Flow (Web Sched recall): OpenDentalService/eConnector builds list of due recalls -> sends link (SMS/email) with short GUID -> patient opens HQ-hosted page -> picks slot computed from schedule/blockouts/op rules (time slots computed by `WebTypes/WebSched/TimeSlot` code against office data fetched through eConnector) -> HQ posts appointment to office via eConnector -> appt created, `Commlog`, optional confirmation status, alert. Flow (eClipboard): front desk clicks "Send to eClipboard"/patient self check-in -> MobileNotification to device -> device loads forms via HQ -> submission -> office imports into Sheet/EForm -> staff review.
+
+### 15.4 Priority
+MVP: none required for first release except optional patient email/SMS reminders. Phase 2: eReminders/eConfirmations, Web Sched, patient portal, digital forms/eForms, online payments. Later: eClipboard/ODTouch/ODMobile apps, kiosk, mass email, resellers.
+
+---
+
+## 16. Multi-office: Clinics, Central Manager (CEMT), Replication, Archive
+
+### 16.1 Purpose
+Run one practice across many locations in a single DB (Clinics), or manage many independent DBs from one console (CEMT), or scale reads with replication.
+
+### 16.2 Features
+- **Clinics (single DB multi-location)**: see section 4; patient has `ClinicNum`; operatories/appointments/procs/claims/payments/statements/commlogs carry ClinicNum; per-clinic prefs, phones, billing addresses, email accounts, SMS numbers, eService sign-ups; `ClinicAllowPatientsAtHeadquarters`, regions (Def), `UserClinic` restrictions; most reports and billing lists filter by selected clinics; `Clinics.ClinicNum` is the "current clinic" per workstation (`ClinicTrackLast`, `UserOdFkeyType.ClinicLast`); security `ClinicIsRestricted`; HQ clinic (0) concept; `ClinicsChanged` alerts; `PatientMaintainedOnUserChange`.
+- **Central Manager (CEMT)**: standalone app (`CentralManager`) with its own DB (`CentralManagerPassHash/Salt`, `CentralManagerSecurityLock`); `CentralConnection` (ServerName, DatabaseName, MySqlUser/Password, `ServiceURI` (middle tier), OdUser/OdPassword/OdPassHash, `ConnectionStatus`, `WebServiceIsEcw`, `HasClinicBreakdownReports`, `SslCA`, `IsAutomaticLogin`, `ItemOrder`); `ConnectionGroup`/`ConnGroupAttach` (set of DBs for report grouping, pref `ConnGroupCEMT`); features: connect to a chosen office DB (launch client), multi-DB **patient search** and **patient transfer** between DBs, **consolidated Production & Income** across DBs (`FormCentralProdInc`, `RpProdInc` isCEMT mode), **central security** (users/groups/permissions with `IsCemtSyncKey` columns `UserNumCEMT/UserGroupNumCEMT`; push to child DBs via `CentralSyncHelper`), central password change, report setup (`FormCentralReportSetup`), user settings; flagged columns `IsNotCemtColumn` are excluded from sync (e.g., Userod passwords/fail counts). `CentralManagerUseDynamicMode/IsAutoLogon`, `ConnectionSettingsHQ`.
+- **Replication** (`ReplicationServer`: `ServerId`, `RangeStart/RangeEnd` PK ranges per server, `AtoZpath`, `UpdateBlocked`, `SlaveMonitor`; `RandomPrimaryKeys` pref; `ReplicationFailureAtServer_id`, `ReplicationUserQueryServer` (run User Queries on replica)); setup perm `ReplicationSetup`; alerts if replication lags. Master-master or master-slave handled at MySQL level; app avoids PK collisions by per-server auto-increment offset/range and allows a designated read replica for reports (`ReportingServer*`, `ReadOnlyServer*`).
+- **Archive**: `ArchiveDate/ArchiveKey/Archive*` prefs: move old data to an archive DB (`FormArchive`, security log & audit trail archival `AuditTrailUseReportingServer`).
+- **Sites** & **Super families** as patient-grouping aids.
+
+### 16.3 Flows
+CEMT: add connection(s) -> test -> create connection groups -> run consolidated reports / push security -> open child office with auto-login. Replication: set ServerId/ranges per DB -> app uses `RandomPrimaryKeys`/ranges when inserting.
+
+### 16.4 Priority
+MVP: single-DB clinics with clinic scoping everywhere (design `ClinicNum` into data model from day 1). Phase 2: central admin console for multi-tenant (replace CEMT with native multi-tenant SaaS); read replica for reporting. Later: PK-range replication, archive.
+
+---
+
+## 17. Server Operations: DB Maintenance, Backups, Updates, Services
+
+### 17.1 DB Maintenance (DBM) - `Data Interface/DatabaseMaintenances.cs` (~204 `[DbmMethodAttr]` methods) + `DatabaseMaintenance`, `DbmLog` tables
+- Each DBM method has modes **Check / Breakdown / Fix** (`DbmMode`), result text, and optional `[DbmMethodAttr]` flags (HasBreakDown, HasPatNum, IsCanada, IsPatDependent, IsOneOff, IsReplicationUnsafe, HasExplain, HasWarningMessage). `databasemaintenance` table tracks method name, hidden, old, last run; `DbmLog` records every fix (UserNum, FKey+type, action Insert/Update/Delete, method, text) for undo-ability/audit. Windows: `FormDatabaseMaintenance` (all), `FormDatabaseMaintenancePat` (single patient), `FormDatabaseMaintTemp`. Pref `DatabaseMaintenanceDisableOptimize/SkipCheckTable`, `DatabaseIntegritiesWhiteList`, `CorruptedDatabase`.
+- Method families (representative names): MySQL server option validation, zero/invalid dates, special characters in notes, clinicnum negative, appointment inconsistencies (no pattern, no date/procs, planned duplicate item order, completed with TP attached, ending on different day), claim integrity (invalid sub/patnum/prov, writeoff sums, claimproc orphans/duplicates/mismatched status, estimates attached to group notes), clearinghouse, deposit/payment/paysplit integrity (amount mismatches, missing splits, detached deposits, unearned/prepay), payplan, procedure log (invalid codes/provs/appts/clinic/tooth ranges/units/base units, attached to wrong appts), patient (bad guarantor, missing clinic, super family head, hidden primary provider), patplan ordinal duplicates, provider hidden-but-used, program property duplicates, perio measure duplicates, preferences sanity (allergies/medications/problems "indicate none", deposit start date, practice provider, ins billing prov), orphaned eClipboard defs, group permission invalid NewerDays, etc.
+- Run automatically on update and from Tools > Database Maintenance; `SecurityLog` source `DBM`; DBM can recreate missing patients.
+
+### 17.2 Backups
+- `FormBackup` (perm `Backup`; log "FormBackup was accessed"): local backup (MySQL dump + A-to-Z copy), restore (`BackupRestore*FromPath/ToPath`), reminder (`BackupReminderLastDateRun`), `BackupExcludeImageFolder`, `BackupIndexesDisabled`; **supplemental backup** (`SupplementalBackup*`: scheduled upload to network share/cloud with size/timeout limits, via OpenDentalService); `RegistrationKey.DateTBackupScheduled/BackupPassCode` for HQ-hosted backup service; `MySQLManager` tool manages DB users; `ServiceManager` manages services. DB integrity: `DatabaseIntegrityCheck` standalone tool.
+
+### 17.3 Update/upgrade flow
+Admin runs `FormUpdate` (checks `UpdateServerAddress` for new version, registration/support status via HQ web service `WebServiceMainHQProxy`), downloads installer (`UpdateFileCopier` replaces binaries), sets `UpdateInProgressOnComputerName` lock (other workstations see `FormUpdateInProgress`), first client on new version runs `ConvertDatabases` (sequential `ToX_Y_Z` methods inside try/catch with automatic backup-first prompt), refreshes `ProgramVersion`, runs hashing/`SecurityHash`, DBM subset, then releases the lock. Other clients block until their binary matches (shared `ProgramVersion`). `UpdateMultipleDatabases` pref lists extra DBs to update at once; `UpdateStreamLinePassword`, proxy prefs; `UpdateHistory` logs.
+
+### 17.4 Misc ops
+Query Monitor and `SlowQueryLogTool`; `HasVerboseLogging`, `Logger.LogToPath` categories (Startup, Signals...); `ActiveInstance` (who is logged in from which computer/process; heartbeat `DateTimeLastActive`; used for forced shutdown, session limits); `Computer.LastHeartBeat`; time sync (`NistTimeServerUrl`, `LocalTimeOverridesServerTime`); `TempFolderDateFirstCleaned`; `SendUnhandledExceptionsToHQ` (bug submissions `BugSubmission`); `ShutDownNow` signal; `TestLatency` tool; `FormCloudManagement`.
+
+### 17.5 Priority
+MVP: automated DB backups + migrations framework + version lock. Phase 2: data-integrity checks (rebuild only the invariants that your schema can't enforce with constraints; many DBM checks exist because MySQL schema lacks FKs), update orchestration. Later: Windows-service/ServiceManager tooling.
+
+---
+
+## 18. Registration / Licensing
+
+- `RegistrationKey` (`PatNum` = the customer-patient in HQ's own OD DB, `RegKey`, `Note`, `DateStarted/DateDisabled/DateEnded`, `IsForeign`, `UsesServerVersion`, `IsFreeVersion`, `IsOnlyForTesting`, `VotesAllotted` (feature-request voting), `IsResellerCustomer`, `HasEarlyAccess`, backup schedule/passcode). Practice-side: pref `RegistrationKey` (+ `RegistrationKeyIsDisabled`); entered in `FormRegistrationKey`; validated at startup and with HQ (`WebServiceMainHQ` `IWebServiceMainHQ` proxies: real, mock demo). Support status shown via Help > Support Status (`MenuItemSupportStatus`); eServices signup uses the key to bind office <-> HQ (`WebForms_Sheet.RegistrationKeyNum`). `LicenseAgreementAccepted` + `LicenseAccept` audit perm; `RegistrationKeyCreate/Edit` audit perms are HQ. `Reseller`/`ResellerService` for reseller customers; `DistributorKey`; `LimitedBetaFeature` (per-clinic beta signups); `ShowFeatures`. Free/open-source distribution: the repo's `README`/license implies the code is open; the commercial value is the hosted services + support.
+- **Rebuild**: replace with your own tenant/subscription model; treat key-validation as out of scope.
+
+---
+
+## 19. Alerts
+
+### 19.1 Purpose
+Cross-workstation notifications displayed in the main menu ("Alerts (N)") and a pop-up/alert window.
+### 19.2 Features
+- `AlertItem` (ClinicNum (-1 = all clinics), Description, `Type` (`AlertType`: Generic, OnlinePaymentsPending, VoiceMailMonitor, RadiologyProcedures, CallbackRequested, WebSchedNewPat, WebSchedNewPatApptCreated, NumberBarredFromTexting, MaxConnectionsMonitor, WebSchedASAPApptCreated, AsteriskServerMonitor, MultipleEConnectors, EConnectorDown, EConnectorError, DoseSpotProviderRegistered, DoseSpotClinicRegistered, WebSchedRecallApptCreated, ClinicsChanged, ClinicsChangedInternal, MultipleOpenDentalServices), `Severity` (Normal, Low, Medium, High), `Actions` flags (MarkAsRead=1, OpenForm=2, Delete=4, ShowItemValue=8), `FormToOpen`, FKey, `ItemValue`, `UserNum` (specific user or 0 all), `SecDateTEntry`), `AlertRead` (per-user read marker), `AlertSub` (per-user, per-clinic subscription by type or category), `AlertCategory` (internal or HQ categories) + `AlertCategoryLink` (type -> category). Setup: Alert Categories. Prefs: `AlertCheckFrequencySeconds`, `AlertInactiveMinutes`, `EmailAlertMaxConsecutiveFails`. Signals: `AlertSubs` invalid type. Clicking an alert opens the relevant form (e.g., Web Sched appt, text message, eConnector status).
+### 19.3 Priority
+Phase 2 (notification center with subscription by category/clinic).
+
+---
+
+## 20. Automation / Triggers
+
+- `Automation` (`Autotrigger` = `EnumAutomationTrigger`: ProcedureComplete, ApptBreak, ApptNewPatCreate, PatientOpen, ApptCreate, ProcSchedule, BillingTypeSet, RxCreate, ClaimCreate, ClaimOpen, ApptComplete; `ProcCodes` (comma list filter), `AutoAction` = `AutomationAction`: PrintPatientLetter, CreateCommlog, PrintReferralLetter, ShowExamSheet, PopUp, SetApptASAP, ShowConsentForm, SetApptType, PopUpThenDisable10Min, PatRestrictApptSchedTrue/False, PrintRxInstruction, ChangePatStatus; `SheetDefNum`, `CommType`, `MessageContent`, `AptStatus`, `AppointmentTypeNum`, `PatStatus`) + `AutomationCondition` (`CompareField` `AutoCondField` (e.g. NeedsSheet, Problem, Medication, Allergy, Age, Gender, Labresult, InsuranceNotEffective, ...), `Comparison` (`AutoCondComparison`: Equals, GreaterThan, LessThan, Contains), `CompareString`) - e.g. "when procedure D0120 completed AND patient age < 18 -> print letter / create commlog / pop up". Evaluated client-side by `AutomationL.Trigger` when the UI event occurs (not a server job); DBM checks "AutomationTriggersWithNoSheetDefs". `Popup`s from automation use `EnumPopupLevel.Automation`.
+- Related schedulers: `ScheduledProcess` (OpenDentalService: RecallSync, InsVerifyBatch, Statements; Daily), `AutoCodes`, `Reminder rules` (`ReminderRule` EHR clinical decision support), **eRouting** (`ERoutingDef/ERoutingActionDef/ERouting/ERoutingAction`: configurable patient check-in/out workflow checklists), `Requirements/Evaluations` (dental school).
+- Priority: Phase 2 (simple rules engine; consider server-side event bus).
+
+---
+
+## 21. Internal Tools & Peripheral Domains (brief)
+
+- **HQ-only (skip)**: Job Manager (`Job*`, bugs, feature requests, quotes, sprints, `JobManagerDashboard`), Phones/Asterisk (`Phone*`, `PhoneMetrics`, `ChanSpy`), Web Chat (`WebChat*`), AI chat (`OpenAi*`, `AiChatSession` perm), Customer Management/Billing (`Cloud/EService/SMS/API billings`, `CustReference`), Resellers/Signup portal, Child daycare (`Child*` tables, `FrmChildCareMap`), FAQ (`Faq`), HQ triage, Broadcast Monitor.
+- **Dental school**: `SchoolClass/SchoolCourse`, `GradingScale(+Item)`, `Evaluation(+Criterion/Def)`, `ReqNeeded/ReqStudent`, Instructors/Students (`AdminDentalStudents/Instructors/Evaluations` perms; `SecurityGroupForStudents/Instructors`). Later.
+- **EHR / Meaningful Use / CQM** (`xEHR` external, many `Ehr*` tables: labs, measures, med orders, care plans, vaccines (`VaccineDef/VaccinePat/VaccineObs`), CDS (`CDSPermission`, `EhrTrigger`), `Encounter`, `Vitalsign`, `Intervention`, summary of care CCD, `EhrProvKey/QuarterlyKey` (HQ-issued); Pref `ShowFeatureEhr`, `MeaningfulUseTwo`). Later/optional.
+- **Orion** (obsolete oncology program link: `OrionProc`), **Public health** (`Screen`, `ScreenGroup`, `ScreenPat`, sealant measure), **Anesthesia** module (`AnesthMed*`, `EnableAnesthMod`), **Ortho charts** (`OrthoChart*`, `OrthoCase`, `OrthoSchedule`) - covered in clinical specs.
+
+---
+
+## 22. Non-Functional Requirements
+
+### 22.1 Audit logging & HIPAA-relevant controls
+- Central `securitylog` with ~263 permission-tagged event types; per row: user, workstation (client name even through middle tier), timestamp, patient, free text, FKey, source system, hash. Required by EHR rules: Copy, Printing, MedicalInfoViewed, PatientPortal logins, EhrEmergencyAccess ("break-glass").
+- Immutable-by-convention: no UI to edit/delete except bulk purge by date by a permission holder (`DeleteBeforeDateInclusive`); `SecurityLogHash` and `LogHash` provide tamper evidence; `SecurityHash` columns on financial/patient tables (2025+).
+- Authentication: salted SHA3-512; 5-fail lockout; strong-password mode; forced reset; AD integration; auto log-off; badge login; MFA only for eClipboard/portal (2FA pref `EClipboardDoTwoFactorAuth`, `FormEServices2FactorAuthentication`).
+- Least privilege: per-permission FKey/date scoping; read-only SQL for ad-hoc queries (second MySQL account); `IsHighSecurity` program properties; SSN/DOB masking with logged unmask; patient/clinic restrictions; archived patient lockdown; DB credentials hidden behind middle tier.
+- Data-protection gaps to improve in rebuild: DB passwords in `FreeDentalConfig.xml` are only obfuscated; client re-sends plaintext password on every middle-tier call; supplier/credential passwords in tables (`Supplier.Password`, `EmailPassword`, `ProgramProperty`) are weakly obfuscated (`IsMasked` is display-only); no field-level encryption of PHI (SSN stored plain unless masked in UI).
+- Retention: `ArchiveDate`, bulk purge tools; `Deleted objects` tracking (`DeletedObject` for sync clients).
+### 22.2 Multi-tenancy / clinic scoping
+- One database = one practice (tenant). Multi-location via `ClinicNum` on most operational tables; `Clinic 0` = HQ/unassigned; user clinic restriction; clinic prefs; per-clinic eService/SMS/email identities. Cross-tenant admin only via CEMT (separate app/DB). Cloud hosting runs a DB (or middle-tier virtual path) per customer. Rebuild: introduce true tenant id + clinic id hierarchy; row-level access checks mirroring `UserClinic`.
+### 22.3 Performance patterns
+- Whole-table in-memory caches for setup data (defs, prefs, providers, clinics, fee schedules (with `FeesUseCache`/`MiddleTierCacheFees`), programs, etc.) invalidated via signals; `ClientMT` also caches via `GetCacheDs` bundles on login.
+- Polling timers (signals ~every few seconds, appts `ApptsCheckFrequency`, alerts `AlertCheckFrequencySeconds`, inactive back-off `SignalInactiveMinutes/AlertInactiveMinutes`) with watermark timestamps; high-priority vs regular signal queues; `DoLimitTaskSignals`.
+- Denormalization for speed: `FamAging` (family aging table; `AgingIsEnterprise`, `AgingCalculatedMonthlyInsteadOfDaily`), `TaskAncestor`, `DashboardCell.LastQueryData`, `PageContentPlainText`, planned/unscheduled lists.
+- "Enterprise" toggles for very large DBs (`Enterprise*` prefs: manual refresh of task lists, exact-match phone search, appointment list limits), reporting server/read replica, query monitor, `LargeTableHelper` for schema changes, paging in API (`limit/offset`), diff-based UPDATE (only changed columns), threads (`ODThread`) for background work with thread-static user context propagation.
+- Time: server time (`MiscData.GetNowDateTime`) is the source of truth for signals/locks (`LocalTimeOverridesServerTime` optional); MySQL second-granularity timestamps worked around with `< NOW()` boundaries.
+### 22.4 Reliability / operations
+Heartbeats (`Computer.LastHeartBeat`, `ActiveInstance`, `OpenDentalServiceHeartbeat`, `AsteriskServerHeartbeat`), service-down alerts, shutdown-all signal, version lock, update-in-progress lock, unhandled exception reporting, verbose logging switch, DBM.
+### 22.5 Localization
+Every UI string via `Lan.g`; DB-stored translations per culture; US/Canada/UK/NL/etc. behaviors (CDAnet, RAMQ, NHS, Dutch clearinghouses); tooth numbering international flag; date/phone/zip formats per culture (`USlocales`, `TelephoneNumbers`).
+### 22.6 Platform
+Windows-first (WinForms, WPF, Word interop, TWAIN scanners, registry, named pipes) with Linux packaging stubs (`BUILDING.Linux`, `packaging/`); cloud via Thinfinity/AppStream; ODXam mobile; MySQL 5.x-8.x/MariaDB (MySQL-specific SQL).
+
+---
+
+## 23. Consolidated Rebuild Priorities (this domain)
+
+| Tier | Items | Reason |
+|---|---|---|
+| **MVP** | Users/groups/permissions + central IsAuthorized + audit log + lockout/strong password; prefs/definitions/display-field config; providers/clinics/employees/schedules; tasks; email send/templates; signals/pub-sub cache invalidation; core reports (Prod/Inc, Aging, daily sheets, outstanding ins, procs not billed); billing & claim send hub (Manage module); DB migrations + backups; ClinicNum scoping | Required for any practice to operate safely; permission/audit model is cross-cutting and expensive to retrofit |
+| **Phase 2** | Time clock/payroll; user query sandbox, dashboards, graphical reports, per-report permissions; SMS + auto-comm engine; Web Sched / portal / eForms; payments bridges, eRx, PDMP, top imaging bridges; REST API + webhooks; HL7 generic engine; alerts center; automation rules; DBM-style integrity checks; Central/multi-tenant admin; read replica; secure email; wiki lists | High-value differentiators but separable |
+| **Later** | Long-tail imaging/ceph/perio bridges, FHIR, EHR/MU, dental school, replication PK ranges, quick-message buttons, Word letter merge, supplies/equipment, HQ internal tools, RDL/ODR, Orion/daycare/anesthesia | Niche, legacy, or vendor-specific |
+
+---
+
+## 24. Open questions / gotchas for rebuild
+
+1. **Permission semantics are non-uniform**: FKey meaning differs per PermType (Reports -> DisplayReportNum; AdjustmentTypeDeny -> DefNum and is an inverted "deny" row; DashboardWidget -> widget id; LogFeeEdit logs FeeNum not CodeNum). Date/days limits only apply to a hard-coded set (`GroupPermissions.PermTakesDates`), with special-case min-date handling. Document and test each. Global lock date applies only to a hard-coded list and has exemptions (admin, bypass proc codes, sheet defs).
+2. **Many permissions are audit-only** (no UI) but are still written to `grouppermission`-keyed enum values; the enum integers must remain stable if migrating data. Several are HQ-only; decide to drop.
+3. **Enum-as-int stored in DB** across hundreds of columns; `ProgramName` and `WatchTable` are stored as strings. Migration tooling must map these.
+4. **Stringly-typed preferences**: ~1,270 keys all as text; types only in attributes; some prefs have misspellings baked in (`ShowPreferedReferrals`, `ArManagerExcluded*`, `PriClaimRecieved...`, `ServicesHqMySqpPasswordObf`). Keep a compatibility mapping if importing data.
+5. **`Meth` + reflection middle tier** couples client API to method names/signatures; version must match DB exactly. A rebuild should define an explicit API; do not replicate reflection dispatch.
+6. **Credentials**: middle tier re-validates user+password on every call and keeps plaintext password client-side; replace with tokens/OIDC. `GetTableLow` lets clients send raw SQL to the server - never replicate.
+7. **Signals are poll-based and eventually consistent** (second-granularity timestamps, `< NOW()` workaround, per-client watermarks); rebuild can use real push but must preserve InvalidType-to-cache mapping and appointment-book targeted refresh semantics (`DateViewing`, operatory-scoped).
+8. **Clinic semantics**: `ClinicNum=0` can mean "HQ", "none", or "all" depending on context; `-1` used for "all clinics" in alerts; users with `ClinicIsRestricted` have 'All' removed in many dropdowns; reports silently filter. Define a single scoping model.
+9. **Time card math** (OT after N hours/day or week, weekend rate 3, auto vs manual override columns, breaks, protected leave adjustments, PTO) is subtle; `ClockEvent` stores TimeSpans possibly negative (adjust) - confirm payroll rules with a customer.
+10. **Standard report formulas** (Production = fees +/- adjustments +/- writeoffs; Income = payments incl. ins; "net production", provider payroll) depend on ~20 prefs; read `RpProdInc.cs`, `RpAging.cs` and `RpCustomAging.cs` carefully before re-implementing; numbers must tie out to user expectations (this document lists intent, not formulas - **inferred** from names for most reports).
+11. **Bridges are largely file/exe based and Windows-only** (registry, COM, named pipes, DDE, 1252-encoded info files); a cloud rebuild needs a local agent for them. Confirm which vendors matter before porting.
+12. **eServices depend on Open Dental HQ servers** (eConnector, HQ SMS gateway, Web Sched hosting, email hosting, payment portal, push notifications, registration key validation). None of this exists in the repo; the rebuild must provide its own backend equivalents, using the DB tables/DTOs (`WebTypes`, `AutoComm`, `MobileNotification`, `EServiceShortGuid`) as the contract.
+13. **Closed-source modules referenced but absent**: REST API server (`xODApi`), EHR (`xEHR`), `OpenDentalWebApps`, `xBridges`, `xCDT/xODCrypt`. Their behavior is only visible indirectly (tables, `*ForApi` helpers).
+14. **DBM exists because the schema has few foreign keys/constraints**; ~200 checks encode implicit invariants (paysplit sums, claimproc status vs claim, planned appt ordering). A rebuild with enforced constraints can drop many, but data migration from OD must run equivalent checks first.
+15. **Security hash/tamper columns started 2025-03-27**; data created before that date lacks hashes - migration must tolerate nulls.
+16. **Letter merge and some email features require Microsoft Word / Windows**; `Letter` is flagged obsolete; Questionnaire is obsolete.
+17. **Version drift**: `To24_3_xx` conversions seen; the DB tail may include features (e.g., eForms, OrthoChartTab, MobileNotification) that are partially rolled out (`LimitedBetaFeature`, `*UseDefaults` prefs). Confirm feature flags with product owner.
+18. **Time zones**: `Clinic.TimeZone` exists but DB timestamps are server local; eService schedules assume clinic time; decide UTC storage + clinic offset.
+19. **Reseller/HQ-only enums** (permissions 166-256 subsets, DefCats 45/54, AlertTypes MaxConnectionsMonitor/VoiceMailMonitor...) are polluting shared enums; exclude them from the rebuilt public model.
+20. **Open Dental's published manual** (https://www.opendental.com/manual/) was not fetched for this draft; terminology above is from code. Validate user-facing names against the manual before finalizing UX specs.
+
+---
+
+## Appendix A. Standard report catalog (DisplayReport.InternalName -> UI action)
+Source: `OpenDental/Forms/FormReportsMore.cs` switch; each launch writes a `Reports` security-log entry; each is permission-checked with `GroupPermissions.HasPermission(user, Reports, DisplayReportNum)` (FKey = that report's `DisplayReportNum`; FKey 0 grants all).
+
+| InternalName | Category | Form / builder | Notes |
+|---|---|---|---|
+| ODToday | ProdInc | FormRpProdInc (Daily, today..today) | Daily P&I |
+| ODYesterday | ProdInc | FormRpProdInc (Daily) | On Monday jumps back to Friday (-3 days) |
+| ODThisMonth / ODLastMonth | ProdInc | FormRpProdInc (Monthly) | 1st..last day |
+| ODThisYear | ProdInc | FormRpProdInc (Annual) | Jan 1..Dec 31 |
+| ODMoreOptions | ProdInc | FormRpProdInc | free date range, provider/clinic filters |
+| ODProviderPayrollSummary / Detailed | ProdInc | FormRpProviderPayroll | per-provider payroll basis |
+| ODMonthlyProductionGoal | ProdInc/Monthly | FormRpProdGoal / RpProdGoal | scheduled production vs goal |
+| ODAdjustments | Daily | FormRpAdjSheet / RpAdjSheet | requires provider link or ReportDailyAllProviders |
+| ODPayments | Daily | FormRpPaySheet / RpPaySheet | same provider rule |
+| ODProcedures | Daily | FormRpProcSheet / RpProcSheet | same provider rule |
+| ODWriteoffs | Daily | FormRpWriteoffSheet / RpWriteoffSheet | |
+| ODRoutingSlips | Daily | FormRpRouting / RpRouting | printable per-appointment slips |
+| ODNetProdDetailDaily | Daily | FormRpNetProdDetail | uses `NetProdDetailUseSnapshotToday` |
+| ODAgingAR | Monthly | FormRpAging / RpAging | buckets 0-30/31-60/61-90/90+ |
+| ODCapitation | Monthly | FormRpCapitation / RpCapitation | |
+| ODFinanceCharge | Monthly | FormRpFinanceCharge / RpFinanceCharge | |
+| ODPPOWriteoffs | Monthly | FormRpPPOwriteoffs / RpPPOwriteoff | |
+| ODPaymentPlans | Monthly | FormRpPayPlans / RpPayPlan | |
+| ODReceivablesBreakdown | Monthly | FormRpReceivablesBreakdown | |
+| ODUnearnedIncome | Monthly | FormRpUnearnedIncome | |
+| ODInsuranceOverpaid | Monthly | FormRpInsOverpaid / RpInsOverpaid | |
+| ODPresentedTreatmentProd | Monthly | FormRpPresentedTreatmentProduction | by presenter |
+| ODTreatmentPresentationStats | Monthly | FormRpTreatPlanPresentationStatistics | |
+| ODInsurancePayPlansPastDue | Monthly | FormRpInsPayPlansPastDue | |
+| ODHiddenPaySplits | Monthly | FormRpHiddenPaySplits | data-integrity style |
+| ODDynamicPayPlanOvercharged | Monthly | FormRpDPPOvercharged | |
+| ODActivePatients | Lists | FormRpActivePatients | |
+| ODAppointments | Lists | FormRpAppointments | |
+| ODBirthdays | Lists | FormRpBirthday | |
+| ODBrokenAppointments | Lists | FormRpBrokenAppointments | |
+| ODInsurancePlans | Lists | FormRpInsCo | |
+| ODNewPatients | Lists | FormRpNewPatients | |
+| ODPatientsRaw / ODReferralsRaw | Lists | FormRpPatients / FormRpReferrals | raw exports |
+| ODPatientNotes | Lists | FormSearchPatNotes | |
+| ODPrescriptions | Lists | FormRpPrescriptions | |
+| ODProcedureCodes | Lists | FormRpProcCodes | fee schedule comparison |
+| ODReferralAnalysis | Lists | FormRpReferralAnalysis | |
+| ODDiscountPlan | Lists | FormRpDiscountPlan | |
+| ODRawScreeningData / ODRawPopulationData | PublicHealth | FormRpPHRawScreen / FormRpPHRawPop | |
+| ODDentalSealantMeasure | PublicHealth | FormRpDentalSealantMeasure | FQHC quality measure |
+| ODEligibilityFile / ODEncounterFile | ArizonaPrimaryCare | FormRpArizonaPrimaryCare* | state export |
+
+## Appendix B. Tables owned by this domain (quick inventory)
+| Area | Tables |
+|---|---|
+| Security | userod, usergroup, usergroupattach, grouppermission, userclinic, userodpref, userodapptview, securitylog, securityloghash, loginattempt, sessiontoken, userweb, patrestriction |
+| Staff/clinic | provider, providerclinic, providerclinicLink, providerident, providererx, employee, clinic, clinicpref, clinicerx, site, schedule, scheduleop, clockevent, timeadjust, payperiod, timecardrule, cert, certemployee |
+| Tasks | task, tasklist, tasknote, tasksubscription, taskancestor, taskhist, taskunread, tasktaken, taskattachment |
+| Messaging | signalod, sigmessage, sigbutdef, sigelementdef, emailaddress, emailmessage, emailattach, emailmessageuid, emailsecure, emailsecureattach, emailtemplate, emailautograph, emailhostingtemplate, smsphone, smstomobile, smsfrommobile, smsblockphone, commoptout, letter, lettermerge, lettermergefield, quickpastecat, quickpastenote, popup, promotion, promotionlog |
+| Auto-comm | apptreminderrule, apptremindersent, apptthankyousent, apptnewpatthankyousent, apptgeneralmessagesent, webschedrecall, patientportalinvite, msgtopaysent, asapcomm, confirmationrequest, autocommexcludedate, webschedcarrierrule, eservicelog, eserviceshortguid, eservicesignal, utm |
+| Mobile/eClip | mobileappdevice, mobilenotification, mobilebrandingprofile, mobiledatabyte, eclipboardsheetdef, eclipboardimagecapturedef, eclipboardimagecapture, eform*, eroutingdef/erouting*, terminalactive |
+| Reports | userquery, displayreport, dashboardlayout, dashboardcell, dashboardar, famaging |
+| Supplies | supplier, supply, supplyorder, supplyorderitem, supplyneeded, dispsupply, equipment |
+| Wiki | wikipage, wikipagehist, wikilistheaderwidth, wikilisthist, dynamic `wikilist_*` |
+| Setup | preference, definition, deflink, displayfield, printer, computer, computerpref, program, programproperty, toolbutitem, language, languageforeign, languagepat, dictcustom, requiredfield, requiredfieldcondition, limitedbetafeature, scheduledprocess, activeinstance, cloudaddress |
+| Integration | hl7def*, hl7msg, hl7procattach, medlab*, apikey, apisubscription, fhirsubscription, fhircontactpoint, pearlrequest, erxlog, xwebresponse, payconnectresponseweb, caredreditwebresponse, xchargetransaction, tsitranslog |
+| Multi-DB | centralconnection, connectiongroup, conngroupattach, replicationserver |
+| Platform | databasemaintenance, dbmlog, updatehistory, deletedobject, entrylog, registrationkey, reseller, resellerservice, bugsubmission |
+| Alerts/Auto | alertitem, alertread, alertsub, alertcategory, alertcategorylink, automation, automationcondition, reminderrule |
+(Non-`Crud` Web Forms HQ tables: WebForms_Sheet, WebForms_SheetDef, WebForms_SheetField, WebForms_Log, WebForms_Preference.)
+
+## Appendix C. Full `ProgramName` list (stored as strings in `program.ProgName`)
+None, ActeonImagingSuite, Adstra, AiDental, Apixia, Apteryx, AudaxCeph, AvaTax, BencoPracticeManagement, Bamboo, BioPAK, BolaAI, CADI, CallFire, Camsight, CaptureLink, CareCredit, Carestream, CentralDataStorage, Cerec, CleaRay, CliniView, ClioSoft, DBSWin, DemandForce, DentalEye, DentalIntel, DentalStudio, DentalTekSmartOfficePhone, DentForms, DentX, Dexis, DexisIntegrator, Digora, Dimaxis, Divvy, Dolphin, DrCeph, Dropbox, DXCPatientCreditScore, Dxis, EasyNotesPro, eClinicalWorks, EdgeExpress, eRx, EvaSoft, EzDenti, Ez3Di, FHIR, FloridaProbe, Guru, HandyDentist, HdxWill, HouseCalls, IAP, iCat, iDixel, ImageFX, iRYS, JazzClassicCapture, JazzClassicExamView, JazzClassicPatientUpdate, Lightyear, MediaDent, MeditLink, Midway (obsolete), MiPACS, Mountainside, NewTomNNT, Office, One2, Orion (obsolete), OrthoCAD, OrthoInsight3d, OrthoPlex, Oryx, Owandy, PandaPerio, PandaPerioAdvanced, PayConnect, PaySimple, PatientGallery, Patterson, Pearl, PerioPal, PDMP, Pixel, Podium, PORTRAY, PracticeBooster, PracticeByNumbers, PracticeWebReports, PreXionAcquire, PreXionViewer, Progeny, PT, PTupdate, QuickBooksOnline, RapidCall, RayBridge, RayMage, Romexis, Scanora, Schick, SFTP, Shining3D, Sirona, SMARTDent, Sopro, SOTACloud, SteriSimple, ThreeShape, TigerView, Transworld, Triana, Trojan, TrojanExpressCollect, Trophy, TrophyEnhanced, Tscan, UAppoint, Vipersoft, visOra, VisionX, VistaDent, VixWin, VixWinBase36, VixWinBase41, VixWinNumbered, VixWinOld, Xcharge, XDR, XVWeb, ZImage. (~150 values; launch code for ~120 lives in `WpfControlsOD/Bridges/*.cs`; web/API bridges in `OpenDentBusiness/WebBridges` and `OpenDentBusiness/Bridges`.)
+
+## Appendix D. `InvalidType` -> cache/UI refreshed (signal contract)
+| InvalidType | Refreshes |
+|---|---|
+| Prefs | preference cache (+ clinic prefs) |
+| Defs | definition cache |
+| Security | users, groups, group permissions, user-groups, user-clinics |
+| Providers / Employees / Operatories / Sites / Computers | corresponding setup caches |
+| Fees / FeeScheds | fee schedule + fee cache |
+| ProcCodes / AutoCodes / AutoNotes / ProcButtons / QuickPaste | procedure/chart setup lists |
+| Carriers / InsCats / InsFilingCodes / ElectIDs / ClearHouses / ClaimForms | insurance setup lists |
+| Programs / ToolButsAndMounts | program links, toolbar buttons, mount defs |
+| DisplayFields / PatFields / RequiredFields | grid/field configuration |
+| Languages / DictCustoms / ZipCodes / StateAbbrs | localization & lookup |
+| Email / Letters / LetterMerge / Sheets | communication templates |
+| Task / TaskPopup | task counts and popups (FKey = TaskNum) |
+| Appointment / Date (+ DateViewing) | appointment book / schedule refresh for a given date/operatory |
+| SigMessages / Signals / AlertSubs | quick messages, generic signals, alert subscriptions |
+| ShutDownNow | all workstations exit |
+| ReplicationServers / HL7Defs / Automation / TimeCardRules / RecallTypes / Wiki / Medications / Vaccines / AppointmentTypes / UserClinics / OrthoChartTabs / Ebills / ProviderErxs | per-entity caches |
+| AllLocal | everything local to a workstation |
+| SmsTextMsgReceivedUnreadCount | texting unread badge |
+| Jobs / JobPermission / PhoneAsteriskReload / PhoneNumbers | HQ-internal |
